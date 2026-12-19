@@ -1,81 +1,67 @@
-# HarborMaster barrelman: Slack
+# Slack Barrelman
 
 <a href="#contributors"><img src="https://img.shields.io/badge/all_contributors-0-orange.svg?style=flat-square" alt="All Contributors"></a>
 
-A [HarborMaster](https://github.com/goharbormaster/harbormaster)
-**barrelman** (alerting) plugin that delivers alerts to Slack through an
-incoming webhook or the Web API (`chat.postMessage` with a bot token).
-Each alert renders as one block-kit attachment: a header
-(`SEVERITY · title`), the rendered body, and structured fields (event,
-severity, cluster, domain, job, action, error) with a severity-colored
-bar (red critical, amber warning, blue info).
+Delivers each alert to Slack through an incoming webhook or the Web API (`chat.postMessage` with a bot token and channel), rendered as one block-kit attachment: a header (`SEVERITY · title`), the rendered body, and structured fields (event, severity, cluster, domain, job, action, error) with a severity-colored bar — red for critical, amber for warning, blue for info.
 
-Barrelmen are standalone RPC binaries implementing `plugins.Alerter`
-from the public SDK (`pkg/plugins` in the main repository). Full guide:
-[docs/barrelmen.md](https://github.com/goharbormaster/harbormaster/blob/main/docs/barrelmen.md).
+Text is truncated to Slack's block limits (header 150, section 3000, field 2000, 10 fields). The Web API answers HTTP 200 even on failure (`{"ok":false,...}`), so the plugin checks `ok` and reports the Slack error.
+
+## Installation via HarborMaster CLI
+
+Install this barrelman into HarborMaster from its GitHub release
+(SHA-256-verified) with one command:
+
+```bash
+harbormaster barrelman install goharbormaster/barrelman-slack
+```
+
+Requires the `barrelmen:manage` permission on the HarborMaster server.
+Afterwards the barrelman appears in the Barrelmen view — configure its
+connection and routing in Settings → Barrelmen (global scope), a domain's
+detail view, or a cluster's Barrelmen tab. Building from source is covered
+below.
 
 ## Connection fields
 
-| Field | Required | What |
-|---|---|---|
-| Slack webhook URL | one of | Incoming webhook URL. Treated as a secret. |
-| Bot token | one of | Web API token (`xoxb-...`) with `chat:write`, used with the channel. |
-| Channel | with token | Target channel for `chat.postMessage` (e.g. `#alerts`). |
-| Display name | no | Message author name for webhook deliveries (default `HarborMaster`). |
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `webhookURL` | one of | — | Slack incoming webhook URL. Stored write-only. |
+| `botToken` | one of | — | Web API token (`xoxb-…`, `chat:write` scope), used with `channel` |
+| `channel` | with token | — | Target channel for `chat.postMessage`, e.g. `#alerts` |
+| `username` | no | `HarborMaster` | Message author name (webhook deliveries) |
 
 Set **either** a webhook URL **or** a bot token + channel.
 
-## Usage
+## Setup
 
-1. In Slack: create an app with **Incoming Webhooks** and copy the URL,
-   or install a bot with the `chat:write` scope and copy its token.
-2. In HarborMaster: **Settings → Barrelmen**, add this barrelman, fill
-   the fields and use **Send test alert**.
-3. Add rules (events/severities) and optionally a message template.
-   Domain and cluster scopes have their own editors - scopes never
-   inherit, so each scope needs its own connection.
+1. In Slack: create an app with **Incoming Webhooks** and copy the URL, or
+   install a bot with the `chat:write` scope and copy its token.
+2. In HarborMaster, add this barrelman to a scope (Settings → Barrelmen for
+   the global scope, a domain detail, or a cluster's Barrelmen tab), fill
+   the fields, add a routing rule targeting `slack`, and use the editor's
+   **Send test alert** button to verify delivery.
 
-## Build
+## Example rule
 
-The binary file stem is the barrelman name:
-
-```bash
-CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -o slack.hbp .
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o slack.hbp .
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -o slack.hbp .
+```json
+{
+  "name": "all-prod-events",
+  "events": ["job.*"],
+  "domains": ["prod"],
+  "targets": ["slack"]
+}
 ```
 
-Install it into HarborMaster by uploading it in the **Barrelmen** view,
-or from the CLI:
+## Binary
 
-```bash
-harbormaster barrelman install ./slack.hbp --name slack
-```
+Built by `cmd/tools/buildplugins` into `plugins/barrelmen/<os>/<arch>/slack.hbp` (+ this README as `slack.md`) like every plugin, or upload the binary in the Barrelmen view / `harbormaster barrelman install`.
 
-## Development
+## Notes
 
-```bash
-go test ./...
-go vet ./...
-gofmt -l .   # must print nothing
-```
-
-`go.mod` requires a released HarborMaster SDK module. When you need
-unreleased SDK changes, add a temporary `replace` to a sibling
-`harbormaster` checkout and leave it uncommitted.
-
-## Contract notes
-
-- Scopes never inherit: global, domain and cluster barrelmen each
-  carry their own connections, templates and rules. The plugin only ever
-  sees one scope's `Init` config.
-- The host renders a message template (if configured) into
-  `alert.Body` before `Notify`; titles stay as generated.
-- `Notify` failures never fail the underlying job - the host retries
-  once and logs delivery failures with rule/target context.
-- Log structured JSON to stderr in hclog shape (`@message`/`@level`).
-
-Licensed under Apache-2.0.
+- **Scopes are unique:** each scope (global/domain/cluster) configures its own connection. Settings never inherit between scopes.
+- **Message templates:** the reserved `template` connection key (same editor) replaces the alert `body` with a Go `text/template` rendering over the alert fields (`.Title`, `.Severity`, `.Domain`, `.Labels.scope`, …) — see the [Barrelmen documentation](../../../docs/barrelmen.md#message-templates).
+- Requests time out after 15s; the host retries a failed delivery once.
+- Webhook URL and bot token are stored write-only (redacted in API responses).
 
 ## Contributors
 
